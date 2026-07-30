@@ -200,7 +200,7 @@ func TestOriginalURL(t *testing.T) {
 			for k, v := range tt.query {
 				query[k] = v
 			}
-			if got := originalURL(query); got != tt.expected {
+			if got := originalURL("", query); got != tt.expected {
 				t.Errorf("originalURL(%v) = %q, want %q", tt.query, got, tt.expected)
 			}
 		})
@@ -367,7 +367,7 @@ func TestOAuth2LoginStateRedirectURL(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			g := NewWithT(t)
-			result := tt.state.redirectURL()
+			result := tt.state.redirectURL("")
 			g.Expect(result).To(Equal(tt.expected))
 		})
 	}
@@ -675,7 +675,7 @@ func TestConsumeOAuth2LoginStates(t *testing.T) {
 		})
 		rec := httptest.NewRecorder()
 
-		queryState, cookieState := consumeOAuth2LoginStates(rec, req)
+		queryState, cookieState := consumeOAuth2LoginStates(rec, req, "")
 
 		g.Expect(queryState).To(Equal("query-state-123"))
 		g.Expect(cookieState).To(Equal("cookie-state-456"))
@@ -699,7 +699,7 @@ func TestConsumeOAuth2LoginStates(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/oauth2/callback?state=query-state-123", nil)
 		rec := httptest.NewRecorder()
 
-		queryState, cookieState := consumeOAuth2LoginStates(rec, req)
+		queryState, cookieState := consumeOAuth2LoginStates(rec, req, "")
 
 		g.Expect(queryState).To(Equal("query-state-123"))
 		g.Expect(cookieState).To(BeEmpty())
@@ -715,7 +715,7 @@ func TestConsumeOAuth2LoginStates(t *testing.T) {
 		})
 		rec := httptest.NewRecorder()
 
-		queryState, cookieState := consumeOAuth2LoginStates(rec, req)
+		queryState, cookieState := consumeOAuth2LoginStates(rec, req, "")
 
 		g.Expect(queryState).To(BeEmpty())
 		g.Expect(cookieState).To(Equal("cookie-state-456"))

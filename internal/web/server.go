@@ -4,6 +4,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 
 	fluxcdv1 "github.com/controlplaneio-fluxcd/flux-operator/api/v1"
 	"github.com/controlplaneio-fluxcd/flux-operator/internal/web/auth"
+	"github.com/controlplaneio-fluxcd/flux-operator/internal/web/config"
 	"github.com/controlplaneio-fluxcd/flux-operator/internal/web/kubeclient"
 	"github.com/controlplaneio-fluxcd/flux-operator/web"
 )
@@ -42,30 +44,36 @@ var (
 // until the provided context is canceled.
 // Whenever a new configuration is received on the confChannel,
 // it updates the server settings accordingly without downtime.
+// The basePath is the URL path prefix the status page is served under
+// until a configuration setting its own prefix is received.
 // The error returned is either from http.Server.Shutdown() or
 // graceful shutdown deadline exceeded.
 func RunServer(ctx context.Context, c cluster.Cluster,
 	confChannel <-chan *fluxcdv1.WebConfigSpec,
 	version, statusManager, namespace string,
-	gracefulShutdownTimeout time.Duration, port int) error {
+	gracefulShutdownTimeout time.Duration, port int, basePath string) error {
 
 	l := ctrl.Log.WithName("web-server").WithValues("port", port)
 
 	// Get event recorder.
 	eventRecorder := c.GetEventRecorderFor("flux-operator-web-ui")
 
-	// Build SPA handler.
-	spaHandler := http.FileServer(http.FS(NewFileSystem(web.GetFS())))
+	// Build SPA handler for the default base path.
+	defaultBasePath := config.NormalizeBasePath(basePath)
+	spaHandler, err := NewSPAHandler(web.GetFS(), defaultBasePath)
+	if err != nil {
+		return err
+	}
 
 	// Initialize HTTP handler with one that serves the SPA but 503 on API requests.
-	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := BasePathMiddleware(defaultBasePath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth.SetAnonymousAuthProviderCookie(w) // Always set auth-provider cookie.
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			http.Error(w, "server not initialized", http.StatusServiceUnavailable)
 			return
 		}
 		spaHandler.ServeHTTP(w, r)
-	})
+	}))
 
 	// Start server using the handler on a goroutine. Guard the handler
 	// with a mutex so that it can be swapped on configuration updates.
@@ -179,6 +187,18 @@ func RunServer(ctx context.Context, c cluster.Cluster,
 		eventLog.Info("web server configuration update received, will attempt to reconfigure the server")
 		serverLog := l.WithValues("configVersion", conf.Version)
 
+		// Resolve the base path, the configuration takes precedence over the
+		// server default. It is stored back in the configuration so that all
+		// the components built from it serve the same prefix.
+		conf.BasePath = cmp.Or(config.NormalizeBasePath(conf.BasePath), defaultBasePath)
+
+		// Build the SPA handler with the base path injected into index.html.
+		confSPAHandler, err := NewSPAHandler(web.GetFS(), conf.BasePath)
+		if err != nil {
+			eventLog.Error(err, "unable to build SPA handler with new configuration, keeping existing configuration")
+			continue
+		}
+
 		// Create kubeclient.
 		userCacheSize := 1 // Single cache entry if authentication is disabled or anonymous.
 		if a := conf.Authentication; a != nil && a.Type != fluxcdv1.AuthenticationTypeAnonymous {
@@ -220,7 +240,7 @@ func RunServer(ctx context.Context, c cluster.Cluster,
 
 		// Create new handler.
 		newHandlerCtx, cancelNewHandlerCtx := context.WithCancel(context.Background())
-		newHandler, newHandlerStopped := NewHandler(newHandlerCtx, conf, spaHandler, kubeClient,
+		newHandler, newHandlerStopped := NewHandler(newHandlerCtx, conf, confSPAHandler, kubeClient,
 			metricsCollector, version, statusManager, namespace, reportInterval, eventRecorder, authMiddleware, serverLog)
 
 		conf = nil // Clear conf to receive a new one in the next iteration.

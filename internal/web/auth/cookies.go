@@ -21,7 +21,12 @@ const (
 	cookieNameAuthStorage      = "auth-storage"
 	cookieNameOAuth2LoginState = "oauth2-state"
 
-	cookiePathAuthStorage      = "/"
+	cookiePathAuthStorage = "/"
+
+	// cookiePathOAuth2LoginState is the path of the OAuth2 login state cookie,
+	// relative to the base path the status page is served under. It is scoped
+	// to the OAuth2 endpoints, so it must carry the base path to be sent back
+	// by the browser when the page is served behind a subpath.
 	cookiePathOAuth2LoginState = "/oauth2/"
 
 	cookieDurationShortLived = 5 * time.Minute

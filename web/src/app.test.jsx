@@ -19,17 +19,23 @@ import { favorites } from './utils/favorites'
 let mockLocationPath = '/'
 const mockRoute = vi.fn()
 
-// Mock preact-iso
-vi.mock('preact-iso', () => ({
-  LocationProvider: ({ children }) => <div data-testid="location-provider">{children}</div>,
-  Router: ({ children }) => <div data-testid="router">{children}</div>,
-  Route: ({ component: Component, ...props }) => Component ? <Component {...props} /> : null,
-  useLocation: () => ({
-    path: mockLocationPath,
-    query: {},
-    route: mockRoute
-  })
-}))
+// Mock preact-iso. LocationProvider.ctx is the context BasePathProvider
+// republishes the location on, so the mock carries a real context.
+vi.mock('preact-iso', async () => {
+  const { createContext } = await import('preact')
+  const LocationProvider = ({ children }) => <div data-testid="location-provider">{children}</div>
+  LocationProvider.ctx = createContext({})
+  return {
+    LocationProvider,
+    Router: ({ children }) => <div data-testid="router">{children}</div>,
+    Route: ({ component: Component, ...props }) => Component ? <Component {...props} /> : null,
+    useLocation: () => ({
+      path: mockLocationPath,
+      query: {},
+      route: mockRoute
+    })
+  }
+})
 
 // Mock child components
 vi.mock('./components/layout/ConnectionStatus', () => ({

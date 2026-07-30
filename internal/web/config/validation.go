@@ -6,6 +6,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 
@@ -42,6 +43,10 @@ func ValidateWebConfigSpec(c *fluxcdv1.WebConfigSpec) error {
 		}
 	}
 
+	if err := ValidateBasePath(c.BasePath); err != nil {
+		return fmt.Errorf("invalid basePath: %w", err)
+	}
+
 	if c.UserActions != nil {
 		if err := ValidateUserActionsSpec(c.UserActions); err != nil {
 			return fmt.Errorf("invalid user actions configuration: %w", err)
@@ -63,6 +68,47 @@ func ValidateMetricsSpec(m *fluxcdv1.MetricsSpec) error {
 		return fmt.Errorf("scrapeInterval must be a positive duration")
 	}
 	return nil
+}
+
+// ValidateBasePath validates the URL path prefix the status page is served
+// under. The root path can be expressed as an empty string or as a single
+// slash, any other value must be a clean absolute path without a trailing
+// slash, e.g. '/flux'.
+func ValidateBasePath(basePath string) error {
+	if basePath == "" || basePath == "/" {
+		return nil
+	}
+	if !strings.HasPrefix(basePath, "/") {
+		return fmt.Errorf("must start with '/', got '%s'", basePath)
+	}
+	if strings.HasSuffix(basePath, "/") {
+		return fmt.Errorf("must not end with '/', got '%s'", basePath)
+	}
+	u, err := url.Parse(basePath)
+	if err != nil {
+		return fmt.Errorf("is not a valid URL path: %w", err)
+	}
+	if u.Scheme != "" || u.Host != "" || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("must be a URL path without scheme, host, query or fragment, got '%s'", basePath)
+	}
+	if path.Clean(basePath) != basePath {
+		return fmt.Errorf("must be a clean path, got '%s'", basePath)
+	}
+	return nil
+}
+
+// NormalizeBasePath returns the canonical form of a URL path prefix: an empty
+// string for the root path, otherwise a path with a single leading slash and
+// no trailing slash.
+func NormalizeBasePath(basePath string) string {
+	p := strings.TrimRight(strings.TrimSpace(basePath), "/")
+	if p == "" {
+		return ""
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return p
 }
 
 // ValidateAuthenticationSpec validates the AuthenticationSpec configuration.

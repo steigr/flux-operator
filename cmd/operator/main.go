@@ -97,6 +97,7 @@ func main() {
 		webServerOnly                         bool
 		webConfigFile                         string
 		webConfigSecretName                   string
+		webBasePath                           string
 	)
 
 	flag.IntVar(&concurrent, "concurrent", 10,
@@ -127,6 +128,9 @@ func main() {
 		"The path to the configuration file for the web server.")
 	flag.StringVar(&webConfigSecretName, "web-config-secret-name", "",
 		"The name of the Kubernetes Secret containing the web server configuration.")
+	flag.StringVar(&webBasePath, "web-base-path", "",
+		"The URL path prefix the web server serves the status page under, e.g. '/flux'. "+
+			"Defaults to the root path. Overridden by spec.basePath from the web server configuration.")
 
 	tokenCacheOptions.BindFlags(flag.CommandLine, tokenCacheDefaultMaxSize)
 	logOptions.BindFlags(flag.CommandLine)
@@ -447,7 +451,8 @@ func main() {
 				controllerName,
 				runtimeNamespace,
 				gracefulShutdownTimeout,
-				webServerPort)
+				webServerPort,
+				webBasePath)
 		}()
 
 		// Defer graceful shutdown. Will run after the manager stops.

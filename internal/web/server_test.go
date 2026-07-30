@@ -6,6 +6,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"testing"
@@ -82,7 +83,8 @@ spec: {}
 			"test-status-manager",
 			testNamespace,
 			10*time.Second,
-			addr.Port)
+			addr.Port,
+			"")
 	}()
 
 	// Wait for the server to start.
@@ -145,6 +147,158 @@ spec:
 		return resp.StatusCode
 	}, 30*time.Second, 500*time.Millisecond).Should(Equal(http.StatusOK),
 		"should return 200 (index page) when OAuth2 is removed from config")
+
+	// Shutdown the server.
+	cancelServer()
+
+	// Wait for server to stop gracefully.
+	gracefulShutdownDeadline := time.After(10 * time.Second)
+	select {
+	case <-confWatcherStopped:
+		select {
+		case err := <-serverErrCh:
+			g.Expect(err).NotTo(HaveOccurred())
+		case <-gracefulShutdownDeadline:
+			t.Fatal("timed out waiting for web server to stop")
+		}
+	case <-gracefulShutdownDeadline:
+		t.Fatal("timed out waiting for web server configuration watcher to stop")
+	}
+}
+
+func TestRunServer_BasePath(t *testing.T) {
+	g := NewWithT(t)
+
+	// Create a cancellable context for the server.
+	serverCtx, cancelServer := context.WithCancel(ctx)
+	defer cancelServer()
+
+	// Create the test namespace for the config secret.
+	testNamespace := "test-server-base-path-ns"
+	ns := &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: testNamespace,
+		},
+	}
+	g.Expect(testClient.Create(ctx, ns)).To(Succeed())
+	defer testClient.Delete(ctx, ns)
+
+	// Create the initial config secret without a base path, so that the
+	// server serves the one given on the command line.
+	secretName := "test-web-config-base-path"
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      secretName,
+			Namespace: testNamespace,
+		},
+		Data: map[string][]byte{
+			"config.yaml": []byte(`apiVersion: web.fluxcd.controlplane.io/v1
+kind: Config
+spec: {}
+`),
+		},
+	}
+	g.Expect(testClient.Create(ctx, secret)).To(Succeed())
+	defer testClient.Delete(ctx, secret)
+
+	// Inject a logger into the context for the watcher.
+	watcherCtx := log.IntoContext(serverCtx, logr.Discard())
+
+	// Start watching the config secret.
+	confChannel, confWatcherStopped, err := config.WatchSecret(
+		watcherCtx, secretName, testNamespace, testEnv.Config)
+	g.Expect(err).NotTo(HaveOccurred())
+
+	// Create a listener on a random port to get an available port.
+	lis, err := net.Listen("tcp", ":0")
+	g.Expect(err).NotTo(HaveOccurred())
+	addr := lis.Addr().(*net.TCPAddr)
+	// Close the listener so the server can bind to this port.
+	g.Expect(lis.Close()).To(Succeed())
+	host := fmt.Sprintf("http://localhost:%d", addr.Port)
+
+	// Start the server in a goroutine with the default base path.
+	serverErrCh := make(chan error, 1)
+	go func() {
+		serverErrCh <- RunServer(serverCtx,
+			testCluster,
+			confChannel,
+			"test-version",
+			"test-status-manager",
+			testNamespace,
+			10*time.Second,
+			addr.Port,
+			"/flux")
+	}()
+
+	// A client that does not follow redirects, to observe them.
+	httpClient := &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	// getBody returns the status code and body of a GET request.
+	getBody := func(path string) (int, string) {
+		resp, err := httpClient.Get(host + path)
+		if err != nil {
+			return 0, ""
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return 0, ""
+		}
+		return resp.StatusCode, string(b)
+	}
+
+	// Wait for the server to serve the page under the default base path
+	// with the base path injected into index.html.
+	g.Eventually(func() string {
+		_, body := getBody("/flux/")
+		return body
+	}, 30*time.Second, 100*time.Millisecond).Should(ContainSubstring(`window.__BASE_PATH__ = "/flux"`))
+
+	// The bare base path redirects to its trailing slash form.
+	resp, err := httpClient.Get(host + "/flux")
+	g.Expect(err).NotTo(HaveOccurred())
+	_ = resp.Body.Close()
+	g.Expect(resp.StatusCode).To(Equal(http.StatusPermanentRedirect))
+	g.Expect(resp.Header.Get("Location")).To(Equal("/flux/"))
+
+	// Client-side routes are served the page as well.
+	status, body := getBody("/flux/resource/Kustomization/flux-system/flux")
+	g.Expect(status).To(Equal(http.StatusOK))
+	g.Expect(body).To(ContainSubstring(`window.__BASE_PATH__ = "/flux"`))
+
+	// Requests outside the base path are rejected.
+	status, _ = getBody("/")
+	g.Expect(status).To(Equal(http.StatusNotFound))
+
+	// The API is served under the base path. The SPA fallback would answer
+	// with HTML, so any other content type means the API handled it.
+	resp, err = httpClient.Get(host + "/flux/api/v1/report")
+	g.Expect(err).NotTo(HaveOccurred())
+	_ = resp.Body.Close()
+	g.Expect(resp.Header.Get("Content-Type")).NotTo(ContainSubstring("text/html"))
+
+	// Set a base path in the configuration, which takes precedence.
+	secret.Data["config.yaml"] = []byte(`apiVersion: web.fluxcd.controlplane.io/v1
+kind: Config
+spec:
+  basePath: /ops/flux
+`)
+	g.Expect(testClient.Update(ctx, secret)).To(Succeed())
+
+	// Wait for the server to serve the page under the configured base path.
+	g.Eventually(func() string {
+		_, body := getBody("/ops/flux/")
+		return body
+	}, 30*time.Second, 500*time.Millisecond).Should(ContainSubstring(`window.__BASE_PATH__ = "/ops/flux"`))
+
+	// The previous base path is no longer served.
+	status, _ = getBody("/flux/")
+	g.Expect(status).To(Equal(http.StatusNotFound))
 
 	// Shutdown the server.
 	cancelServer()

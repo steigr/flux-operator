@@ -132,6 +132,13 @@ type WebConfigSpec struct {
 	// +optional
 	BaseURL string `json:"baseURL"`
 
+	// BasePath is the URL path prefix the Flux Status Page is served under,
+	// for example '/flux' when the page is exposed behind an ingress subpath.
+	// It must start with a slash and must not end with one. Defaults to the
+	// root path, i.e. no prefix.
+	// +optional
+	BasePath string `json:"basePath"`
+
 	// Insecure indicates whether to use insecure settings across the web application.
 	// +optional
 	Insecure bool `json:"insecure"`
