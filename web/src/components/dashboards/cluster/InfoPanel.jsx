@@ -3,6 +3,7 @@
 
 import { useSignal } from '@preact/signals'
 import { updateInfo } from '../../../utils/version'
+import { isOutdatedVersion } from '../../../utils/semver'
 import { formatCores, formatBytes, percentOf, percentText } from '../../../utils/metrics'
 import { ResourceMetric, sumResourceUsage } from '../common/ResourceMetric'
 
@@ -25,6 +26,14 @@ export function InfoPanel({ cluster, distribution, operator, components, metrics
   const nodesText = nodes === 1 ? '1 node' : `${nodes} nodes`
 
   const resources = sumResourceUsage(metrics)
+
+  // The version API's isOutdated flag is a plain inequality check and can
+  // false-positive on build metadata alone (e.g. "0.58.0+feature" vs
+  // "0.58.0"). Confirm it with a SemVer-aware comparison, which ignores
+  // build metadata but still treats a prerelease as lower precedence than
+  // the release it is derived from.
+  const showUpdateIndicator = updateInfo.value?.isOutdated &&
+    isOutdatedVersion(updateInfo.value.current, updateInfo.value.latest)
 
   return (
     <div class="card p-0">
@@ -59,7 +68,7 @@ export function InfoPanel({ cluster, distribution, operator, components, metrics
                 </dt>
                 <dd class="text-xs sm:text-sm font-semibold text-gray-900 dark:text-white flex items-center gap-1.5">
                   {operator?.version === '' ? 'Unknown' : (operator?.version ?? 'Unknown')}
-                  {updateInfo.value?.isOutdated && (
+                  {showUpdateIndicator && (
                     <a
                       href="https://github.com/controlplaneio-fluxcd/flux-operator/releases"
                       target="_blank"

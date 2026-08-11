@@ -149,6 +149,32 @@ describe('InfoPanel', () => {
 
       expect(stopPropagationSpy).toHaveBeenCalled()
     })
+
+    it('should not show update icon when current only differs from latest by build metadata', () => {
+      // Guards against the version API false-positiving on a naive string
+      // inequality check: "0.58.0+extension" is the same release as "0.58.0".
+      updateInfo.value = { latest: '0.58.0', current: '0.58.0+extension', isOutdated: true }
+
+      render(<InfoPanel {...baseProps} />)
+
+      expect(screen.queryByTitle(/Update available/)).not.toBeInTheDocument()
+    })
+
+    it('should show update icon when current is a prerelease of latest', () => {
+      updateInfo.value = { latest: '0.58.0', current: '0.58.0-rc1', isOutdated: true }
+
+      render(<InfoPanel {...baseProps} />)
+
+      expect(screen.getByTitle('Update available: 0.58.0')).toBeInTheDocument()
+    })
+
+    it('should not show update icon when the server flag is stale but SemVer says current is not outdated', () => {
+      updateInfo.value = { latest: '0.58.0', current: '0.59.0', isOutdated: true }
+
+      render(<InfoPanel {...baseProps} />)
+
+      expect(screen.queryByTitle(/Update available/)).not.toBeInTheDocument()
+    })
   })
 
   describe('Resource Metrics', () => {
