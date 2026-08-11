@@ -97,7 +97,7 @@ func (o *oauth2Authenticator) serveAuthorize(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		log.FromContext(r.Context()).Error(err, "failed to initialize OAuth2 provider")
 		setAuthErrorCookie(w, errInternalError)
-		http.Redirect(w, r, originalURL(r.URL.Query()), http.StatusSeeOther)
+		http.Redirect(w, r, originalURL(o.conf.BasePath, r.URL.Query()), http.StatusSeeOther)
 		return
 	}
 	oauth2Conf.ClientSecret = "" // No need for client secret in this part of the flow.
@@ -117,10 +117,10 @@ func (o *oauth2Authenticator) serveAuthorize(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		log.FromContext(r.Context()).Error(err, "failed to encode OAuth2 login state")
 		setAuthErrorCookie(w, errInternalError)
-		http.Redirect(w, r, originalURL(r.URL.Query()), http.StatusSeeOther)
+		http.Redirect(w, r, originalURL(o.conf.BasePath, r.URL.Query()), http.StatusSeeOther)
 		return
 	}
-	setSecureCookie(w, cookieNameOAuth2LoginState, cookiePathOAuth2LoginState,
+	setSecureCookie(w, cookieNameOAuth2LoginState, o.conf.BasePath+cookiePathOAuth2LoginState,
 		state, cookieDurationShortLived, !o.conf.Insecure)
 
 	// Build authorization code URL.
@@ -177,14 +177,14 @@ func (o *oauth2Authenticator) serveCallback(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Parse state.
-	queryState, cookieState := consumeOAuth2LoginStates(w, r)
+	queryState, cookieState := consumeOAuth2LoginStates(w, r, o.conf.BasePath)
 	if queryState == "" {
 		if callbackErr == nil {
 			const msg = "the OAuth2 callback state is missing in the query parameters"
 			log.FromContext(r.Context()).Error(errors.New(msg), msg)
 			setAuthErrorCookie(w, errInternalError)
 		}
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, o.conf.BasePath+"/", http.StatusSeeOther)
 		return
 	}
 	if cookieState != "" && cookieState != queryState {
@@ -193,7 +193,7 @@ func (o *oauth2Authenticator) serveCallback(w http.ResponseWriter, r *http.Reque
 			log.FromContext(r.Context()).Error(errors.New(msg), msg)
 			setAuthErrorCookie(w, errInternalError)
 		}
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, o.conf.BasePath+"/", http.StatusSeeOther)
 		return
 	}
 	state, err := o.decodeState(queryState)
@@ -202,12 +202,12 @@ func (o *oauth2Authenticator) serveCallback(w http.ResponseWriter, r *http.Reque
 			log.FromContext(r.Context()).Error(err, "failed to decode OAuth2 login state")
 			setAuthErrorCookie(w, errInternalError)
 		}
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, o.conf.BasePath+"/", http.StatusSeeOther)
 		return
 	}
 
 	// Now that we have a redirect URL, we can defer the response to it.
-	defer http.Redirect(w, r, state.redirectURL(), http.StatusSeeOther)
+	defer http.Redirect(w, r, state.redirectURL(o.conf.BasePath), http.StatusSeeOther)
 
 	// If there was a callback error, nothing more to do, it was
 	// already logged and the auth error cookie set.
@@ -508,14 +508,16 @@ type oauth2LoginState struct {
 }
 
 // redirectURL builds the redirect URL for OAuth2 login.
-func (o *oauth2LoginState) redirectURL() string {
-	return originalURL(o.URLQuery)
+func (o *oauth2LoginState) redirectURL(basePath string) string {
+	return originalURL(basePath, o.URLQuery)
 }
 
-// originalURL builds the redirect URL from the original path query parameter.
-// It validates that the path is a safe relative path to prevent open redirects.
-func originalURL(q url.Values) string {
-	redirectPath := "/"
+// originalURL builds the redirect URL from the original path query parameter,
+// falling back to the root of the status page, which is the base path it is
+// served under. It validates that the path is a safe relative path to prevent
+// open redirects.
+func originalURL(basePath string, q url.Values) string {
+	redirectPath := basePath + "/"
 	if p := q.Get(authQueryParamOriginalPath); p != "" && isSafeRedirectPath(p) {
 		redirectPath = p
 	}
@@ -600,8 +602,8 @@ func (o *oauth2Authenticator) decodeState(s string) (*oauth2LoginState, error) {
 
 // consumeOAuth2LoginStates retrieves the OAuth2 login state from the query
 // parameters and from the cookies and deletes the cookie.
-func consumeOAuth2LoginStates(w http.ResponseWriter, r *http.Request) (string, string) {
-	defer deleteCookie(w, cookieNameOAuth2LoginState, cookiePathOAuth2LoginState)
+func consumeOAuth2LoginStates(w http.ResponseWriter, r *http.Request, basePath string) (string, string) {
+	defer deleteCookie(w, cookieNameOAuth2LoginState, basePath+cookiePathOAuth2LoginState)
 	queryState := r.URL.Query().Get("state")
 	var cookieState string
 	if c, err := r.Cookie(cookieNameOAuth2LoginState); err == nil {

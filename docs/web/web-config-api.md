@@ -47,6 +47,10 @@ kind: Config
 spec:
 
   # Base URL for constructing URLs for the web UI. Required when using OAuth2 authentication.
+  # If it has a path component, e.g. https://flux-web.example.com/flux, the web
+  # UI is served under that path prefix instead of the root path, e.g. when it
+  # is exposed on a subpath of a shared host. The path must start with a slash
+  # and must not end with one. See https://fluxoperator.dev/docs/web-ui/web-ingress/
   baseURL: https://flux-web.example.com
 
   # If true, sets insecure behaviors such as HTTP cookie 'secure' field to false.

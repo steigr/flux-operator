@@ -78,7 +78,7 @@ func NewMiddleware(conf *fluxcdv1.WebConfigSpec, kubeClient *kubeclient.Client,
 				}
 				deleteAuthStorage(w)
 				setAuthLogoutCookie(w)
-				http.Redirect(w, r, "/", http.StatusSeeOther)
+				http.Redirect(w, r, conf.BasePath+"/", http.StatusSeeOther)
 			default:
 				// Inject logger into context.
 				l := log.FromContext(r.Context()).WithValues("authProvider", provider)

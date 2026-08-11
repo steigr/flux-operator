@@ -1,9 +1,10 @@
 // Copyright 2025 Stefan Prodan.
 // SPDX-License-Identifier: AGPL-3.0
 
-import { useEffect } from 'preact/hooks'
+import { useEffect, useMemo } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { LocationProvider, Router, Route, useLocation } from 'preact-iso'
+import { stripBasePath } from './utils/basePath'
 import { fetchWithMock, authRequired, shouldUseMockData } from './utils/fetch'
 import { POLL_INTERVAL_MS } from './utils/constants'
 import { parseAuthProviderCookie } from './utils/cookies'
@@ -296,9 +297,32 @@ export function App() {
   // NORMAL STATE: Render full application layout with routing
   return (
     <LocationProvider>
-      <AppContent spec={spec} namespace={metadata?.namespace} />
+      <BasePathProvider>
+        <AppContent spec={spec} namespace={metadata?.namespace} />
+      </BasePathProvider>
     </LocationProvider>
   )
+}
+
+/**
+ * BasePathProvider - Removes the base path from the router location
+ *
+ * When the status page is served under a URL path prefix (e.g. '/flux'), the
+ * address bar carries it but the application does not: routes, links and
+ * detail URLs are all root-relative. This re-publishes the location with the
+ * prefix stripped, so everything below matches on application paths, while the
+ * History API patch in utils/basePath puts the prefix back on the way out.
+ */
+export function BasePathProvider({ children }) {
+  const location = useLocation()
+
+  const value = useMemo(() => ({
+    ...location,
+    url: stripBasePath(location.url),
+    path: stripBasePath(location.path),
+  }), [location])
+
+  return <LocationProvider.ctx.Provider value={value}>{children}</LocationProvider.ctx.Provider>
 }
 
 /**

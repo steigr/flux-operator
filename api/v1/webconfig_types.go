@@ -128,9 +128,17 @@ type WebConfigSpec struct {
 	Version string `json:"-"`
 
 	// BaseURL is the base URL for constructing the Flux Status Page URLs.
-	// Some features may require this to be set.
+	// Some features may require this to be set. If it has a path component,
+	// e.g. 'https://flux.example.com/flux', the Flux Status Page is served
+	// under that path prefix instead of the root path, see BasePath.
 	// +optional
 	BaseURL string `json:"baseURL"`
+
+	// BasePath is the URL path prefix the Flux Status Page is served under,
+	// for example '/flux' when BaseURL is 'https://flux.example.com/flux'.
+	// This field is derived internally from BaseURL's path component when
+	// the configuration is loaded and is not part of the API.
+	BasePath string `json:"-"`
 
 	// Insecure indicates whether to use insecure settings across the web application.
 	// +optional

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0
 
 import { signal } from '@preact/signals'
+import { withBasePath } from './basePath'
 
 /**
  * Signal to indicate authentication is required
@@ -55,7 +56,8 @@ export async function fetchWithMock({ endpoint, mockPath, mockExport, env, metho
       fetchOptions.headers = { 'Content-Type': 'application/json' }
       fetchOptions.body = JSON.stringify(body)
     }
-    const response = await fetch(endpoint, fetchOptions)
+    // The API is served under the same base path as the application.
+    const response = await fetch(withBasePath(endpoint), fetchOptions)
     if (!response.ok) {
       let err
       try {

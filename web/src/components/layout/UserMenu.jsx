@@ -10,6 +10,7 @@ import { resetLogSettings } from '../../utils/logSettings'
 import { writeSessionStorage } from '../../utils/storage'
 import { reportData } from '../../app'
 import { parseAuthProviderCookie } from '../../utils/cookies'
+import { withBasePath } from '../../utils/basePath'
 import { openKeyboardShortcuts } from '../../utils/keyboardShortcuts'
 import { OpenIDIcon, KubernetesIcon } from './Icons'
 
@@ -117,9 +118,9 @@ export function UserMenu() {
       writeSessionStorage('flux-originalPath', currentPath)
     }
     // Use POST to prevent CSRF attacks
-    fetch('/logout', { method: 'POST' })
+    fetch(withBasePath('/logout'), { method: 'POST' })
       .finally(() => {
-        window.location.href = '/'
+        window.location.href = withBasePath('/')
       })
   }
 

@@ -3,6 +3,7 @@
 
 import { useEffect, useRef } from 'preact/hooks'
 import { useLocation } from 'preact-iso'
+import { stripBasePath } from './basePath'
 import { workloadKinds } from './constants'
 
 /**
@@ -189,8 +190,9 @@ export function useSyncFiltersToUrl(filterSignals, debounceMs = 300) {
       const newUrl = queryString ? `${currentPath}?${queryString}` : currentPath
 
       // Only update if URL actually changed
-      // Use window.location instead of preact-iso location for accurate comparison
-      const currentUrl = `${window.location.pathname}${window.location.search}`
+      // Use window.location instead of preact-iso location for accurate
+      // comparison, stripped of the base path to match the router paths
+      const currentUrl = `${stripBasePath(window.location.pathname)}${window.location.search}`
 
       if (newUrl !== currentUrl) {
         // Use replaceState to avoid cluttering history with every keystroke

@@ -6,6 +6,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 
@@ -30,11 +31,12 @@ func ValidateWebConfigSpec(c *fluxcdv1.WebConfigSpec) error {
 	if baseURLRequired && c.BaseURL == "" {
 		return fmt.Errorf("baseURL must be set when OAuth2 authentication is configured")
 	}
-	if c.BaseURL != "" {
-		if _, err := url.Parse(c.BaseURL); err != nil {
-			return fmt.Errorf("invalid baseURL: %w", err)
-		}
+
+	basePath, err := BasePathFromBaseURL(c.BaseURL)
+	if err != nil {
+		return err
 	}
+	c.BasePath = basePath
 
 	if c.Metrics != nil {
 		if err := ValidateMetricsSpec(c.Metrics); err != nil {
@@ -63,6 +65,66 @@ func ValidateMetricsSpec(m *fluxcdv1.MetricsSpec) error {
 		return fmt.Errorf("scrapeInterval must be a positive duration")
 	}
 	return nil
+}
+
+// BasePathFromBaseURL derives the URL path prefix the status page is served
+// under from baseURL's path component, e.g. '/flux' for the baseURL
+// 'https://flux.example.com/flux'. It returns the root path (empty string)
+// when baseURL is unset or has no path component beyond '/'.
+func BasePathFromBaseURL(baseURL string) (string, error) {
+	if baseURL == "" {
+		return "", nil
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return "", fmt.Errorf("invalid baseURL: %w", err)
+	}
+	basePath := NormalizeBasePath(u.Path)
+	if err := ValidateBasePath(basePath); err != nil {
+		return "", fmt.Errorf("basePath derived from baseURL's path is invalid: %w", err)
+	}
+	return basePath, nil
+}
+
+// ValidateBasePath validates the URL path prefix the status page is served
+// under. The root path can be expressed as an empty string or as a single
+// slash, any other value must be a clean absolute path without a trailing
+// slash, e.g. '/flux'.
+func ValidateBasePath(basePath string) error {
+	if basePath == "" || basePath == "/" {
+		return nil
+	}
+	if !strings.HasPrefix(basePath, "/") {
+		return fmt.Errorf("must start with '/', got '%s'", basePath)
+	}
+	if strings.HasSuffix(basePath, "/") {
+		return fmt.Errorf("must not end with '/', got '%s'", basePath)
+	}
+	u, err := url.Parse(basePath)
+	if err != nil {
+		return fmt.Errorf("is not a valid URL path: %w", err)
+	}
+	if u.Scheme != "" || u.Host != "" || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("must be a URL path without scheme, host, query or fragment, got '%s'", basePath)
+	}
+	if path.Clean(basePath) != basePath {
+		return fmt.Errorf("must be a clean path, got '%s'", basePath)
+	}
+	return nil
+}
+
+// NormalizeBasePath returns the canonical form of a URL path prefix: an empty
+// string for the root path, otherwise a path with a single leading slash and
+// no trailing slash.
+func NormalizeBasePath(basePath string) string {
+	p := strings.TrimRight(strings.TrimSpace(basePath), "/")
+	if p == "" {
+		return ""
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return p
 }
 
 // ValidateAuthenticationSpec validates the AuthenticationSpec configuration.

@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useRef } from 'preact/hooks'
 import { fetchWithMock } from '../../../utils/fetch'
+import { withBasePath } from '../../../utils/basePath'
 import { downloadBlob } from '../../../utils/download'
 
 /**
@@ -191,7 +192,7 @@ export function ActionBar({ kind, namespace, name, resourceData, onActionComplet
     setError(null)
 
     try {
-      const response = await fetch(url)
+      const response = await fetch(withBasePath(url))
 
       if (!response.ok) {
         const errorText = await response.text()
@@ -216,7 +217,7 @@ export function ActionBar({ kind, namespace, name, resourceData, onActionComplet
     setError(null)
 
     try {
-      const response = await fetch(url)
+      const response = await fetch(withBasePath(url))
 
       if (!response.ok) {
         const errorText = await response.text()

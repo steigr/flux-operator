@@ -106,9 +106,10 @@ func TestValidateWebConfig(t *testing.T) {
 
 func TestValidateWebConfigSpec(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		spec    fluxcdv1.WebConfigSpec
-		wantErr string
+		name         string
+		spec         fluxcdv1.WebConfigSpec
+		wantErr      string
+		wantBasePath string
 	}{
 		{
 			name:    "empty spec is valid",
@@ -135,14 +136,31 @@ func TestValidateWebConfigSpec(t *testing.T) {
 			spec: fluxcdv1.WebConfigSpec{
 				BaseURL: "https://status.example.com",
 			},
-			wantErr: "",
+			wantErr:      "",
+			wantBasePath: "",
+		},
+		{
+			name: "baseURL with root path",
+			spec: fluxcdv1.WebConfigSpec{
+				BaseURL: "https://status.example.com/",
+			},
+			wantErr:      "",
+			wantBasePath: "",
 		},
 		{
 			name: "baseURL with path",
 			spec: fluxcdv1.WebConfigSpec{
 				BaseURL: "https://status.example.com/flux",
 			},
-			wantErr: "",
+			wantErr:      "",
+			wantBasePath: "/flux",
+		},
+		{
+			name: "baseURL with an invalid derived base path",
+			spec: fluxcdv1.WebConfigSpec{
+				BaseURL: "https://status.example.com/flux/../ops",
+			},
+			wantErr: "basePath derived from baseURL's path is invalid",
 		},
 		{
 			name: "auth validation errors propagate",
@@ -187,6 +205,40 @@ func TestValidateWebConfigSpec(t *testing.T) {
 			err := ValidateWebConfigSpec(&tt.spec)
 			if tt.wantErr == "" {
 				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(tt.spec.BasePath).To(Equal(tt.wantBasePath))
+			} else {
+				g.Expect(err).To(HaveOccurred())
+				g.Expect(err.Error()).To(ContainSubstring(tt.wantErr))
+			}
+		})
+	}
+}
+
+func TestBasePathFromBaseURL(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		baseURL string
+		want    string
+		wantErr string
+	}{
+		{name: "empty baseURL", baseURL: "", want: ""},
+		{name: "root path", baseURL: "https://status.example.com", want: ""},
+		{name: "root path with trailing slash", baseURL: "https://status.example.com/", want: ""},
+		{name: "path", baseURL: "https://status.example.com/flux", want: "/flux"},
+		{name: "path with trailing slash", baseURL: "https://status.example.com/flux/", want: "/flux"},
+		{name: "nested path", baseURL: "https://status.example.com/ops/flux", want: "/ops/flux"},
+		{
+			name:    "unclean derived path",
+			baseURL: "https://status.example.com/flux/../ops",
+			wantErr: "basePath derived from baseURL's path is invalid",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			got, err := BasePathFromBaseURL(tt.baseURL)
+			if tt.wantErr == "" {
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(got).To(Equal(tt.want))
 			} else {
 				g.Expect(err).To(HaveOccurred())
 				g.Expect(err.Error()).To(ContainSubstring(tt.wantErr))
@@ -343,6 +395,104 @@ func TestValidateMetricsSpec(t *testing.T) {
 			} else {
 				g.Expect(err).To(MatchError(ContainSubstring(tt.wantErr)))
 			}
+		})
+	}
+}
+
+func TestValidateBasePath(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		basePath string
+		wantErr  string
+	}{
+		{
+			name:     "empty base path",
+			basePath: "",
+		},
+		{
+			name:     "root base path",
+			basePath: "/",
+		},
+		{
+			name:     "single segment",
+			basePath: "/flux",
+		},
+		{
+			name:     "multiple segments",
+			basePath: "/ops/flux",
+		},
+		{
+			name:     "missing leading slash",
+			basePath: "flux",
+			wantErr:  "must start with '/'",
+		},
+		{
+			name:     "trailing slash",
+			basePath: "/flux/",
+			wantErr:  "must not end with '/'",
+		},
+		{
+			name:     "absolute URL",
+			basePath: "https://flux-web.example.com/flux",
+			wantErr:  "must start with '/'",
+		},
+		{
+			name:     "protocol relative URL",
+			basePath: "//flux-web.example.com",
+			wantErr:  "must be a URL path without scheme, host, query or fragment",
+		},
+		{
+			name:     "query string",
+			basePath: "/flux?kind=Kustomization",
+			wantErr:  "must be a URL path without scheme, host, query or fragment",
+		},
+		{
+			name:     "fragment",
+			basePath: "/flux#inventory",
+			wantErr:  "must be a URL path without scheme, host, query or fragment",
+		},
+		{
+			name:     "relative segments",
+			basePath: "/flux/../ops",
+			wantErr:  "must be a clean path",
+		},
+		{
+			name:     "duplicate slashes",
+			basePath: "/ops//flux",
+			wantErr:  "must be a clean path",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+
+			err := ValidateBasePath(tt.basePath)
+			if tt.wantErr == "" {
+				g.Expect(err).NotTo(HaveOccurred())
+				return
+			}
+			g.Expect(err).To(HaveOccurred())
+			g.Expect(err.Error()).To(ContainSubstring(tt.wantErr))
+		})
+	}
+}
+
+func TestNormalizeBasePath(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		basePath string
+		want     string
+	}{
+		{name: "empty", basePath: "", want: ""},
+		{name: "root", basePath: "/", want: ""},
+		{name: "trailing slashes", basePath: "/flux//", want: "/flux"},
+		{name: "canonical", basePath: "/flux", want: "/flux"},
+		{name: "missing leading slash", basePath: "flux", want: "/flux"},
+		{name: "surrounding spaces", basePath: "  /flux  ", want: "/flux"},
+		{name: "multiple segments", basePath: "ops/flux/", want: "/ops/flux"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			g.Expect(NormalizeBasePath(tt.basePath)).To(Equal(tt.want))
 		})
 	}
 }
