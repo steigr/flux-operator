@@ -207,6 +207,46 @@ func TestOriginalURL(t *testing.T) {
 	}
 }
 
+func TestOriginalURL_BasePath(t *testing.T) {
+	tests := []struct {
+		name     string
+		basePath string
+		query    url.Values
+		expected string
+	}{
+		{
+			name:     "no original path defaults to the base path root",
+			basePath: "/flux",
+			query:    url.Values{},
+			expected: "/flux/",
+		},
+		{
+			name:     "valid original path is not re-prefixed",
+			basePath: "/flux",
+			query:    url.Values{authQueryParamOriginalPath: []string{"/flux/dashboard"}},
+			expected: "/flux/dashboard",
+		},
+		{
+			name:     "malicious absolute URL falls back to the base path root",
+			basePath: "/flux",
+			query:    url.Values{authQueryParamOriginalPath: []string{"https://evil.com"}},
+			expected: "/flux/",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			query := make(url.Values)
+			for k, v := range tt.query {
+				query[k] = v
+			}
+			if got := originalURL(tt.basePath, query); got != tt.expected {
+				t.Errorf("originalURL(%q, %v) = %q, want %q", tt.basePath, tt.query, got, tt.expected)
+			}
+		})
+	}
+}
+
 // newTestOAuth2Authenticator creates an oauth2Authenticator for testing with a valid GCM cipher.
 func newTestOAuth2Authenticator(t *testing.T) *oauth2Authenticator {
 	t.Helper()
@@ -368,6 +408,40 @@ func TestOAuth2LoginStateRedirectURL(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			g := NewWithT(t)
 			result := tt.state.redirectURL("")
+			g.Expect(result).To(Equal(tt.expected))
+		})
+	}
+}
+
+func TestOAuth2LoginStateRedirectURL_BasePath(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		basePath string
+		state    oauth2LoginState
+		expected string
+	}{
+		{
+			name:     "falls back to the base path root for missing param",
+			basePath: "/flux",
+			state: oauth2LoginState{
+				URLQuery: url.Values{},
+			},
+			expected: "/flux/",
+		},
+		{
+			name:     "returns the original path unprefixed since it already carries the base path",
+			basePath: "/flux",
+			state: oauth2LoginState{
+				URLQuery: url.Values{
+					authQueryParamOriginalPath: []string{"/flux/dashboard"},
+				},
+			},
+			expected: "/flux/dashboard",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			result := tt.state.redirectURL(tt.basePath)
 			g.Expect(result).To(Equal(tt.expected))
 		})
 	}
@@ -719,5 +793,37 @@ func TestConsumeOAuth2LoginStates(t *testing.T) {
 
 		g.Expect(queryState).To(BeEmpty())
 		g.Expect(cookieState).To(Equal("cookie-state-456"))
+	})
+
+	t.Run("deletes the cookie scoped to the base path", func(t *testing.T) {
+		g := NewWithT(t)
+
+		req := httptest.NewRequest(http.MethodGet, "/flux/oauth2/callback?state=query-state-123", nil)
+		req.AddCookie(&http.Cookie{
+			Name:  cookieNameOAuth2LoginState,
+			Value: "cookie-state-456",
+		})
+		rec := httptest.NewRecorder()
+
+		queryState, cookieState := consumeOAuth2LoginStates(rec, req, "/flux")
+
+		g.Expect(queryState).To(Equal("query-state-123"))
+		g.Expect(cookieState).To(Equal("cookie-state-456"))
+
+		// The cookie deleted in the response must carry the same path it was
+		// set with, otherwise the browser would not clear it. Cookies are
+		// scoped to the base path so that other apps hosted alongside the
+		// status page never see them.
+		cookies := rec.Result().Cookies()
+		var deletedCookie *http.Cookie
+		for _, c := range cookies {
+			if c.Name == cookieNameOAuth2LoginState {
+				deletedCookie = c
+				break
+			}
+		}
+		g.Expect(deletedCookie).NotTo(BeNil())
+		g.Expect(deletedCookie.Path).To(Equal("/flux" + cookiePathOAuth2LoginState))
+		g.Expect(deletedCookie.MaxAge).To(Equal(-1))
 	})
 }

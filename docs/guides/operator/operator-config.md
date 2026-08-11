@@ -35,6 +35,7 @@ The following flags are available:
 | `--token-cache-max-duration` | `1h` | The maximum duration a token is cached |
 | `--token-cache-max-size` | `100` | The maximum size of the cache in number of tokens |
 | `--watch-configs-label-selector` | `reconcile.fluxcd.io/watch=Enabled` | Watch for ConfigMaps and Secrets with matching labels |
+| `--web-base-path` | | The URL path prefix the web server serves the status page under, e.g. `/flux`. Overridden by `spec.basePath` from the web server configuration |
 | `--web-config` | | The path to the configuration file for the web server |
 | `--web-config-secret-name` | | The name of the Kubernetes Secret containing the web server configuration |
 | `--web-server-only` | `false` | Run only the web server without starting the controllers |

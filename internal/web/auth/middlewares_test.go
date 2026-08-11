@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/go-logr/logr"
 	. "github.com/onsi/gomega"
 
 	fluxcdv1 "github.com/controlplaneio-fluxcd/flux-operator/api/v1"
@@ -157,5 +158,25 @@ func TestLogoutHandling(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 
 		g.Expect(rec.Code).To(Equal(http.StatusMethodNotAllowed))
+	})
+
+	t.Run("logout redirects under the configured base path", func(t *testing.T) {
+		g := NewWithT(t)
+
+		middleware, closer, err := NewMiddleware(&fluxcdv1.WebConfigSpec{BasePath: "/flux"}, nil, logr.Discard())
+		g.Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = closer(t.Context()) }()
+
+		nextHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+		handler := middleware(nextHandler)
+
+		req := httptest.NewRequest(http.MethodPost, "/logout", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		g.Expect(rec.Code).To(Equal(http.StatusSeeOther))
+		g.Expect(rec.Header().Get("Location")).To(Equal("/flux/"))
 	})
 }
